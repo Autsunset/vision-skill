@@ -4,8 +4,11 @@
 
 兼容 OpenAI、Anthropic，以及任意 OpenAI / Anthropic 兼容的视觉端点（Azure OpenAI、OpenRouter、本地多模态模型、第三方中转 API 等）。
 
+> 这是一个**后备视觉方案**：如果当前模型或会话已经能直接查看图片，应优先使用原生视觉；只有原生视觉不可用或确实失败时，才调用此外部 API，避免额外延迟、费用和图片传输。
+
 ## 功能
 
+- 内置能力检查：原生视觉可用时不调用外部 API
 - 读取本地图片（PNG / JPG / JPEG / GIF / WebP / BMP / TIFF），也支持 `data:image/...;base64,...` URI
 - 自动 base64 编码后调用视觉模型
 - 同时支持 OpenAI 与 Anthropic 两种 API 格式
@@ -91,7 +94,7 @@ cp vision-config.example.json ~/.claude/vision-config.json
 
 ## 使用
 
-在 Claude Code 里直接说「看一下这张图 /xxx.png」「这张截图里有什么」即可自动触发；也可显式调用 `/vision-skill <路径> [prompt]`。
+当 Claude Code 当前使用的模型没有原生视觉能力，或原生图片检查确实失败时，可以直接说「看一下这张图 /xxx.png」「这张截图里有什么」触发后备分析；也可显式调用 `/vision-skill <路径> [prompt]`。
 
 命令行直接跑：
 

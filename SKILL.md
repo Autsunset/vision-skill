@@ -1,22 +1,43 @@
 ---
 name: vision-skill
-description: Read and analyze images using an external multimodal API (OpenAI or Anthropic compatible). Use this skill whenever the user wants to view, read, analyze, describe, or interpret an image, screenshot, photo, diagram, chart, or any visual content — even if they just mention an image file path. Use when the user says "look at", "check this screenshot", "what does this image show", "read this picture", or similar visual analysis requests. This skill is essential for models without native vision capability.
+description: Fallback image reading and analysis through an external multimodal API (OpenAI- or Anthropic-compatible). Use this skill only when the current model or session does not have native vision/image-input capability, or when native image inspection has genuinely failed. If the current model can inspect images natively, analyze the attachment directly (or load a path-only image with the available local image-viewing tool) and do not call this external vision skill.
 ---
 
-# Vision Skill — Image Reading via Multimodal API
+# Vision Skill — External Vision Fallback
 
-This skill enables image analysis by calling an external multimodal API. It reads image files, base64-encodes them, and sends them to a vision model for analysis — giving non-vision models the ability to "see."
+This skill enables image analysis by calling an external multimodal API. It reads image files, base64-encodes them, and sends them to a separately configured vision model.
+
+It is a **fallback for models or sessions without native vision**, not the default path for image requests. Avoiding unnecessary calls also prevents redundant latency, cost, and transmission of images to an additional external endpoint.
+
+## Capability Gate (Required)
+
+Before using this skill, determine whether the current model/session can inspect the image natively:
+
+1. **Native vision is available:** Use the attached image directly. If the user supplied only a local path, first load it with the available local image-viewing tool (for example, `view_image`), then answer using native vision. **Do not run `vision.py` or call the external multimodal API.**
+2. **Native vision is unavailable:** Use this skill as the fallback.
+3. **Native inspection genuinely failed:** After confirming the image exists and can be read, this skill may be used as a fallback. Briefly disclose that an external vision fallback was used.
+4. Do not infer that native vision is unavailable merely because the image is a screenshot, contains text, requires OCR, or was provided as a filesystem path.
 
 ## When to Use
 
-- User provides an image file path and asks to view/analyze it
-- User says "look at this screenshot", "what's in this image", "describe this picture"
-- User wants OCR, chart reading, diagram interpretation, or any visual analysis
-- Invoked as `/vision-skill <path> [prompt]`
+Use this skill only when all of the following are true:
+
+- The user wants an image, screenshot, photo, diagram, chart, or other visual content read or analyzed.
+- The current model/session cannot inspect images natively, or native inspection has genuinely failed.
+- The image file is accessible to the skill script.
+
+Typical fallback tasks include OCR, screenshot reading, chart interpretation, diagram explanation, and general image description.
+
+## When Not to Use
+
+- The current model supports native vision and can see the attached image.
+- A path-only image can be loaded with an available local image-viewing tool and then inspected natively.
+- The request can be answered from text already supplied by the user.
+- The skill would only duplicate a successful native inspection.
 
 ## Configuration
 
-The skill reads configuration from environment variables or a config file at `~/.claude/vision-config.json`.
+The skill reads configuration in this priority order: environment variables, a `.env` file in the skill directory, then `~/.claude/vision-config.json`.
 
 ### Environment Variables
 
@@ -27,6 +48,14 @@ The skill reads configuration from environment variables or a config file at `~/
 | `VISION_MODEL` | `gpt-4o` | Model name to use |
 | `VISION_API_FORMAT` | `openai` | API format: `openai` or `anthropic` |
 | `VISION_MAX_TOKENS` | `4096` | Max tokens in the response |
+
+### Skill-local `.env` File
+
+Copy `.env.example` to the installed skill directory and fill in the real values:
+
+```bash
+cp .env.example ~/.claude/skills/vision-skill/.env
+```
 
 ### Config File (`~/.claude/vision-config.json`)
 
@@ -40,9 +69,9 @@ The skill reads configuration from environment variables or a config file at `~/
 }
 ```
 
-Environment variables take precedence over the config file.
+Environment variables take precedence over the skill-local `.env` file, which takes precedence over the config file.
 
-## How to Analyze an Image
+## How to Analyze an Image (Fallback Only)
 
 The skill bundles a launcher script `vision-skill.sh` that auto-detects a working Python 3 interpreter. Use it directly:
 
@@ -63,6 +92,8 @@ python ~/.claude/skills/vision-skill/scripts/vision.py <image_path> [prompt]
 
 ### Examples
 
+These commands apply only after the capability gate has determined that external fallback is needed.
+
 ```bash
 # Simple description
 bash ~/.claude/skills/vision-skill/scripts/vision-skill.sh screenshot.png
@@ -79,29 +110,35 @@ bash ~/.claude/skills/vision-skill/scripts/vision-skill.sh chart.png "Read the v
 
 ## Workflow
 
-1. Identify the image path from the user's message. If the user references a file that looks like an image (by extension or context), extract the path.
-2. Determine the user's question about the image. If no specific question, omit the prompt to get a general description.
-3. Run `bash ~/.claude/skills/vision-skill/scripts/vision-skill.sh <path> "<prompt>"`.
-4. Present the vision model's response to the user.
-5. For follow-up questions about the same image, re-run with the updated prompt.
+1. Identify the image attachment or path from the user's message.
+2. Apply the required capability gate above.
+3. If native vision is available, inspect the image natively and stop; do not invoke this skill's external API.
+4. Only if native vision is unavailable or genuinely failed, confirm that the image exists and is readable.
+5. Determine the user's question about the image. If no specific question is given, request a general description from the fallback model.
+6. Run `bash ~/.claude/skills/vision-skill/scripts/vision-skill.sh <path> "<prompt>"` (or the Windows Python equivalent).
+7. Present the result and briefly state that the external vision fallback was used.
+8. For follow-up questions, reuse native vision if it has become available; otherwise rerun the fallback only when necessary.
 
 ## Error Handling
 
-- If `VISION_API_KEY` is not set and no config file exists, the script prints a clear setup message. Relay it to the user.
-- If the image file doesn't exist, the script reports the path. Ask the user to verify.
-- If the API returns an error (HTTP 4xx/5xx), the script surfaces the response body. Share it with the user.
+- If native vision is available, do not treat missing external API configuration as an error; simply use native vision.
+- If `VISION_API_KEY` is not configured through the environment, the skill-local `.env` file, or the config file—and native vision is unavailable—the script prints a setup message. Relay it to the user.
+- If the image file does not exist, report the missing path and ask the user to verify it.
+- If the API returns an HTTP error, surface a concise description without exposing credentials or sensitive configuration.
+- Do not repeatedly call the external API after a failure without changing the conditions or troubleshooting the cause.
 
 ## Anthropic API Format
 
 When `VISION_API_FORMAT=anthropic`:
-- Endpoint: `{api_base}/v1/messages` (api_base default: `https://api.anthropic.com`)
-- Sends as `image` content block with `source.type: "base64"`
-- Uses `x-api-key` header and `anthropic-version: 2023-06-01`
+- Endpoint: `{api_base}/v1/messages` (`api_base` defaults to `https://api.anthropic.com`)
+- Sends the image as a Base64 content block
+- Uses the configured API key and Anthropic API version headers
 
 ## Tips
 
-- For screenshots with text, prompt with "Extract all text" or "Read all visible text" for best OCR results.
-- For diagrams, prompt with "Explain step by step" for structured analysis.
-- For charts/graphs, specify what data to extract for precise readings.
-- Works with any OpenAI-compatible endpoint (Azure OpenAI, OpenRouter, local LLMs) — just set `VISION_API_BASE` and `VISION_MODEL` accordingly.
-- For multi-image analysis, run the script once per image and synthesize results.
+- Prefer native vision whenever available.
+- For screenshots with text, ask the fallback model to extract all visible text.
+- For diagrams, ask for a step-by-step explanation.
+- For charts and graphs, specify the data to extract.
+- The fallback works with OpenAI-compatible, Anthropic-compatible, and local multimodal endpoints supported by the script configuration.
+- For multiple images, call the fallback once per image only when native vision is unavailable, then synthesize the results.

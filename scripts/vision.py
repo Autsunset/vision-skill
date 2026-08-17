@@ -67,7 +67,7 @@ def load_config():
     if not api_key:
         print(
             "ERROR: No API key configured.\n"
-            "Set VISION_API_KEY environment variable or create ~/.claude/vision-config.json with:\n"
+            "Set VISION_API_KEY, create a skill-folder .env file, or create ~/.claude/vision-config.json with:\n"
             '  {"api_key": "sk-...", "api_base": "https://api.openai.com/v1", "model": "gpt-4o"}',
             file=sys.stderr,
         )
